@@ -1,0 +1,512 @@
+# -*- coding: utf-8 -*-
+# FPV MASTER PRO 4.1 — ESC ANALYZER
+# Повний файл main.py для Pydroid 3 + Kivy
+# Український інтерфейс
+
+import json
+import os
+from datetime import datetime
+
+from kivy.app import App
+from kivy.metrics import dp
+from kivy.core.window import Window
+from kivy.core.clipboard import Clipboard
+from kivy.utils import get_color_from_hex
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.scrollview import ScrollView
+from kivy.uix.label import Label
+from kivy.uix.button import Button
+from kivy.uix.textinput import TextInput
+from kivy.uix.popup import Popup
+
+
+BG = "#101820"
+ACCENT = "#00A6A6"
+TEXT = "#F2F5F7"
+MUTED = "#B8C4CC"
+GREY = "#53636D"
+
+
+class FPVMaster(App):
+    def build(self):
+        self.title = "FPV MASTER PRO 4.1"
+        Window.clearcolor = get_color_from_hex(BG)
+        self.history_file = os.path.join(
+            self.user_data_dir, "fpv_master_history.json"
+        )
+        self.history = self.load_history()
+        self.root_box = BoxLayout(
+            orientation="vertical", padding=dp(12), spacing=dp(9)
+        )
+        self.show_home()
+        return self.root_box
+
+    # ---------- БАЗОВІ ЕЛЕМЕНТИ ----------
+
+    def load_history(self):
+        try:
+            with open(self.history_file, "r", encoding="utf-8") as f:
+                value = json.load(f)
+                return value if isinstance(value, list) else []
+        except (OSError, ValueError, TypeError):
+            return []
+
+    def save_item(self, item):
+        self.history.append(item)
+        try:
+            with open(self.history_file, "w", encoding="utf-8") as f:
+                json.dump(self.history, f, ensure_ascii=False, indent=2)
+            return True
+        except OSError as error:
+            self.popup("Помилка збереження", str(error))
+            return False
+
+    def clear(self):
+        self.root_box.clear_widgets()
+
+    def label(self, text, size=16, color=TEXT, height=55, bold=False):
+        w = Label(
+            text=text, size_hint_y=None, height=dp(height),
+            color=get_color_from_hex(color), font_size=dp(size),
+            bold=bold, halign="left", valign="middle"
+        )
+        w.bind(size=lambda obj, val:
+               setattr(obj, "text_size", (val[0] - dp(8), None)))
+        return w
+
+    def button(self, text, action, height=50, color=ACCENT):
+        w = Button(
+            text=text, size_hint_y=None, height=dp(height),
+            background_normal="", background_down="",
+            background_color=get_color_from_hex(color),
+            color=get_color_from_hex(TEXT), font_size=dp(15)
+        )
+        w.bind(on_release=lambda *_: action())
+        return w
+
+    def header(self, subtitle=""):
+        self.root_box.add_widget(
+            self.label("FPV MASTER PRO 4.1", 22, ACCENT, 40, True)
+        )
+        if subtitle:
+            self.root_box.add_widget(self.label(subtitle, 14, MUTED, 38))
+
+    def scroll_content(self):
+        scroll = ScrollView()
+        content = BoxLayout(
+            orientation="vertical", spacing=dp(8), size_hint_y=None
+        )
+        content.bind(minimum_height=content.setter("height"))
+        scroll.add_widget(content)
+        return scroll, content
+
+    def popup(self, title, message):
+        box = BoxLayout(
+            orientation="vertical", padding=dp(12), spacing=dp(10)
+        )
+        lbl = Label(
+            text=message, color=get_color_from_hex(TEXT),
+            halign="left", valign="middle"
+        )
+        lbl.bind(size=lambda obj, val:
+                 setattr(obj, "text_size", (val[0], None)))
+        box.add_widget(lbl)
+        pop = Popup(title=title, content=box, size_hint=(0.9, 0.58))
+        box.add_widget(self.button("Зрозуміло", pop.dismiss, 44))
+        pop.open()
+
+    def field(self, hint, numeric=True):
+        return TextInput(
+            hint_text=hint, multiline=False,
+            input_filter="float" if numeric else None,
+            size_hint_y=None, height=dp(48)
+        )
+
+    # ---------- ГОЛОВНЕ МЕНЮ ----------
+
+    def show_home(self):
+        self.clear()
+        self.header("Інструменти FPV-майстра")
+        scroll, content = self.scroll_content()
+        options = [
+            ("ESC ANALYZER — діагностика ESC", self.show_esc),
+            ("Перевірка фаз мотора A/B/C", self.show_phases),
+            ("Помічник MOSFET та силової частини", self.show_mosfet),
+            ("Довідник помилок DShot", self.show_dshot),
+            ("Калькулятор LiPo", self.show_lipo),
+            ("Закон Ома та потужність", self.show_power),
+            ("Довідник Betaflight", self.show_betaflight),
+            ("Історія ремонтів", self.show_history),
+            ("Про програму", self.show_about)
+        ]
+        for title, action in options:
+            content.add_widget(self.button(title, action, 55))
+        self.root_box.add_widget(scroll)
+        self.root_box.add_widget(
+            self.button("ВИЙТИ", self.stop, 42, GREY)
+        )
+
+    # ---------- ESC ANALYZER ----------
+
+    def show_esc(self):
+        self.clear()
+        self.header("ESC Analyzer — первинна перевірка")
+        self.root_box.add_widget(self.label(
+            "Перед вимірюванням опору від'єднайте LiPo та USB. "
+            "Не вимірюйте опір на платі під напругою.",
+            14, MUTED, 90
+        ))
+        scroll, content = self.scroll_content()
+
+        entries = [
+            ("Чи є видимі пошкодження ESC?", [
+                ("Так", "Не подавайте живлення. Огляньте плату, конденсатор, MOSFET і пайку."),
+                ("Ні", "Продовжіть перевірку мультиметром.")
+            ]),
+            ("Чи є запах гару або сліди перегріву?", [
+                ("Так", "Не вмикайте ESC. Перевірте силові ключі та навколишні компоненти."),
+                ("Ні", "Перейдіть до перевірки фаз і силових ланцюгів.")
+            ]),
+            ("Чи є коротке замикання VBAT–GND?", [
+                ("Так", "Не підключайте акумулятор. Потрібна локалізація КЗ на платі."),
+                ("Ні", "Це не гарантує справність ESC. Перевірте фази, живлення та сигнали.")
+            ])
+        ]
+
+        self.esc_answers = []
+        for question, answers in entries:
+            content.add_widget(self.label(question, 15, TEXT, 48, True))
+            for answer, note in answers:
+                content.add_widget(self.button(
+                    answer,
+                    lambda q=question, a=answer, n=note:
+                    self.add_esc_answer(q, a, n),
+                    44
+                ))
+        self.root_box.add_widget(scroll)
+        self.root_box.add_widget(self.button(
+            "ЗБЕРЕГТИ ВІДПОВІДІ", self.save_esc_answers, 48
+        ))
+        self.root_box.add_widget(self.button(
+            "← ГОЛОВНЕ МЕНЮ", self.show_home, 44, GREY
+        ))
+
+    def add_esc_answer(self, question, answer, note):
+        self.esc_answers.append({
+            "question": question, "answer": answer, "recommendation": note
+        })
+        self.popup("Рекомендація", note)
+
+    def save_esc_answers(self):
+        if not self.esc_answers:
+            self.popup("Немає даних", "Спочатку оберіть відповіді.")
+            return
+        item = {
+            "date": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "type": "ESC Analyzer",
+            "answers": self.esc_answers
+        }
+        if self.save_item(item):
+            self.popup("Збережено", "Перевірку ESC додано до історії.")
+
+    # ---------- ФАЗИ МОТОРА ----------
+
+    def show_phases(self):
+        self.clear()
+        self.header("Перевірка фаз мотора A / B / C")
+        self.root_box.add_widget(self.label(
+            "Від'єднайте акумулятор. Від'єднайте мотор від ESC, "
+            "якщо це можливо. Виміряйте опір між парами фаз.",
+            14, MUTED, 82
+        ))
+
+        ab = self.field("Опір між A і B, Ом")
+        bc = self.field("Опір між B і C, Ом")
+        ca = self.field("Опір між C і A, Ом")
+        for widget in (ab, bc, ca):
+            self.root_box.add_widget(widget)
+
+        result = self.label("Введіть вимірювання.", 15, TEXT, 120)
+        self.root_box.add_widget(self.button(
+            "АНАЛІЗУВАТИ ФАЗИ",
+            lambda: self.analyze_phases(ab.text, bc.text, ca.text, result),
+            50
+        ))
+        self.root_box.add_widget(result)
+        self.root_box.add_widget(self.button(
+            "ЗБЕРЕГТИ В ІСТОРІЮ",
+            lambda: self.save_phase_result(result.text), 46
+        ))
+        self.root_box.add_widget(self.button(
+            "← ГОЛОВНЕ МЕНЮ", self.show_home, 44, GREY
+        ))
+
+    def analyze_phases(self, ab_text, bc_text, ca_text, result):
+        try:
+            values = [
+                float(ab_text.replace(",", ".")),
+                float(bc_text.replace(",", ".")),
+                float(ca_text.replace(",", "."))
+            ]
+            if any(v < 0 for v in values):
+                raise ValueError
+            if any(v == 0 for v in values):
+                analysis = (
+                    "Є показання 0 Ом. Можливе замикання або опір "
+                    "нижче роздільної здатності мультиметра. "
+                    "Перевірте щупи та метод вимірювання."
+                )
+            else:
+                average = sum(values) / 3.0
+                deviation = (max(values) - min(values)) / average * 100
+                if deviation <= 10:
+                    analysis = (
+                        "Значення близькі між собою (розкид %.1f%%). "
+                        "Явної різниці за цими вимірюваннями не видно."
+                        % deviation
+                    )
+                else:
+                    analysis = (
+                        "Помітна різниця між парами (розкид %.1f%%). "
+                        "Перевірте контакт щупів, пайку та обмотки."
+                        % deviation
+                    )
+            result.text = (
+                "A-B: %.3f Ом\nB-C: %.3f Ом\nC-A: %.3f Ом\n\n%s\n\n"
+                "Примітка: звичайний мультиметр часто неточний "
+                "на дуже малих опорах. Порівняння — лише попередній тест."
+                % (values[0], values[1], values[2], analysis)
+            )
+            self.last_phase_result = result.text
+        except (ValueError, TypeError):
+            result.text = "Введіть три коректні значення опору."
+            self.last_phase_result = result.text
+
+    def save_phase_result(self, text):
+        item = {
+            "date": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "type": "Перевірка фаз мотора",
+            "notes": text
+        }
+        if self.save_item(item):
+            self.popup("Збережено", "Результат додано до історії.")
+
+    # ---------- MOSFET ----------
+
+    def show_mosfet(self):
+        self.clear()
+        self.header("MOSFET та силова частина ESC")
+        scroll, content = self.scroll_content()
+        guidance = [
+            ("1. Візуальний огляд",
+             "Шукайте тріщини корпусу, відколи, потемніння, відірвані "
+             "майданчики та сліди перегріву."),
+            ("2. Перевірка на КЗ",
+             "При повністю від'єднаному живленні перевірте VBAT–GND. "
+             "Низький опір не завжди означає несправність: враховуйте "
+             "схему та заряд конденсаторів."),
+            ("3. Перевірка MOSFET",
+             "Режимом діода перевіряйте переходи за схемою конкретного "
+             "MOSFET. Порівнюйте однакові плечі та канали. "
+             "Не робіть висновок за одним вимірюванням."),
+            ("4. Після ремонту",
+             "Перевірте відсутність КЗ, правильність монтажу й пайки. "
+             "Перше ввімкнення виконуйте з обмеженням струму, "
+             "якщо маєте відповідне обладнання.")
+        ]
+        for title, body in guidance:
+            content.add_widget(self.label(title, 17, ACCENT, 34, True))
+            content.add_widget(self.label(body, 14, TEXT, 100))
+        self.root_box.add_widget(scroll)
+        self.root_box.add_widget(self.button(
+            "← ГОЛОВНЕ МЕНЮ", self.show_home, 44, GREY
+        ))
+
+    # ---------- DSHOT ----------
+
+    def show_dshot(self):
+        self.clear()
+        self.header("Довідник DShot та ESC")
+        scroll, content = self.scroll_content()
+        errors = [
+            ("DShot telemetry error",
+             "Перевірте сумісність ESC, налаштування протоколу, "
+             "телеметрію ESC, сигнальні дроти та якість пайки."),
+            ("RPM filter не працює",
+             "Перевірте, чи підтримує ESC bidirectional DShot, "
+             "чи правильно вибрано протокол і чи надходять RPM-дані."),
+            ("Motor output error",
+             "Перевірте сигнальний провід, вихід FC, налаштування "
+             "ресурсу моторів і стан ESC."),
+            ("ESC не визначається",
+             "Перевірте живлення ESC, кабель/інтерфейс, сумісність "
+             "прошивки та контакти.")
+        ]
+        for title, description in errors:
+            content.add_widget(self.label(title, 16, ACCENT, 35, True))
+            content.add_widget(self.label(description, 14, TEXT, 88))
+        self.root_box.add_widget(scroll)
+        self.root_box.add_widget(self.button(
+            "← ГОЛОВНЕ МЕНЮ", self.show_home, 44, GREY
+        ))
+
+    # ---------- КАЛЬКУЛЯТОРИ ----------
+
+    def show_lipo(self):
+        self.clear()
+        self.header("Калькулятор LiPo 1S–12S")
+        cells = TextInput(
+            hint_text="Кількість комірок S, наприклад 6",
+            multiline=False, input_filter="int",
+            size_hint_y=None, height=dp(48)
+        )
+        capacity = TextInput(
+            hint_text="Ємність mAh, наприклад 1500",
+            multiline=False, input_filter="int",
+            size_hint_y=None, height=dp(48)
+        )
+        self.root_box.add_widget(cells)
+        self.root_box.add_widget(capacity)
+        result = self.label("Результат з'явиться тут.", 16, TEXT, 110)
+        self.root_box.add_widget(self.button(
+            "РОЗРАХУВАТИ",
+            lambda: self.calc_lipo(cells.text, capacity.text, result), 48
+        ))
+        self.root_box.add_widget(result)
+        self.root_box.add_widget(self.button(
+            "← ГОЛОВНЕ МЕНЮ", self.show_home, 44, GREY
+        ))
+
+    def calc_lipo(self, cells_text, capacity_text, result):
+        try:
+            cells = int(cells_text)
+            capacity = int(capacity_text)
+            if not 1 <= cells <= 12 or capacity <= 0:
+                raise ValueError
+            result.text = (
+                "Номінальна напруга: %.1f V\n"
+                "Повний заряд: %.1f V\n"
+                "Ємність: %.2f Ah\n"
+                "Номінальна енергія: %.2f Wh"
+                % (cells * 3.7, cells * 4.2,
+                   capacity / 1000, cells * 3.7 * capacity / 1000)
+            )
+        except (ValueError, TypeError):
+            result.text = "Введіть S від 1 до 12 та ємність більше нуля."
+
+    def show_power(self):
+        self.clear()
+        self.header("Закон Ома та потужність")
+        voltage = self.field("Напруга, V")
+        current = self.field("Струм, A")
+        self.root_box.add_widget(voltage)
+        self.root_box.add_widget(current)
+        result = self.label("P = U × I", 17, TEXT, 90)
+        self.root_box.add_widget(self.button(
+            "РОЗРАХУВАТИ",
+            lambda: self.calc_power(voltage.text, current.text, result), 48
+        ))
+        self.root_box.add_widget(result)
+        self.root_box.add_widget(self.button(
+            "← ГОЛОВНЕ МЕНЮ", self.show_home, 44, GREY
+        ))
+
+    def calc_power(self, voltage_text, current_text, result):
+        try:
+            voltage = float(voltage_text.replace(",", "."))
+            current = float(current_text.replace(",", "."))
+            if voltage < 0 or current < 0:
+                raise ValueError
+            result.text = "Потужність: %.2f W\nP = U × I" % (
+                voltage * current
+            )
+        except (ValueError, TypeError):
+            result.text = "Введіть коректні невід'ємні числа."
+
+    # ---------- BETAFLIGHT ----------
+
+    def show_betaflight(self):
+        self.clear()
+        self.header("Довідник Betaflight")
+        scroll, content = self.scroll_content()
+        commands = [
+            ("status", "Стан FC, помилки та причини блокування ARM."),
+            ("version", "Версія прошивки."),
+            ("diff all", "Відмінності конфігурації."),
+            ("dump", "Повний дамп налаштувань. Зробіть резервну копію."),
+            ("get motor", "Пошук параметрів моторів."),
+            ("save", "Збереження змін і перезавантаження.")
+        ]
+        for command, description in commands:
+            content.add_widget(self.label(command, 16, ACCENT, 32, True))
+            content.add_widget(self.label(description, 13, TEXT, 48))
+            content.add_widget(self.button(
+                "КОПІЮВАТИ " + command,
+                lambda value=command: self.copy_command(value), 40
+            ))
+        self.root_box.add_widget(scroll)
+        self.root_box.add_widget(self.button(
+            "← ГОЛОВНЕ МЕНЮ", self.show_home, 44, GREY
+        ))
+
+    def copy_command(self, command):
+        try:
+            Clipboard.copy(command)
+            self.popup("Скопійовано", command)
+        except Exception:
+            self.popup("Команда", command)
+
+    # ---------- ІСТОРІЯ ----------
+
+    def show_history(self):
+        self.clear()
+        self.header("Історія ремонтів")
+        if not self.history:
+            self.root_box.add_widget(
+                self.label("Історія поки порожня.", 16, MUTED, 70)
+            )
+        else:
+            scroll, content = self.scroll_content()
+            for item in reversed(self.history[-60:]):
+                content.add_widget(self.label(
+                    item.get("date", "") + " — " +
+                    item.get("type", "Запис"),
+                    15, ACCENT, 36, True
+                ))
+                if item.get("notes"):
+                    content.add_widget(self.label(
+                        item["notes"], 13, TEXT, 120
+                    ))
+                for answer in item.get("answers", []):
+                    content.add_widget(self.label(
+                        answer.get("question", "") + "\n" +
+                        answer.get("answer", "") + "\n" +
+                        answer.get("recommendation", ""),
+                        13, TEXT, 90
+                    ))
+            self.root_box.add_widget(scroll)
+        self.root_box.add_widget(self.button(
+            "← ГОЛОВНЕ МЕНЮ", self.show_home, 44, GREY
+        ))
+
+    def show_about(self):
+        self.clear()
+        self.header("Про програму")
+        self.root_box.add_widget(self.label(
+            "FPV MASTER PRO 4.1\n"
+            "Український інтерфейс\n\n"
+            "ESC Analyzer — навчальний помічник для попередньої "
+            "діагностики регуляторів, моторів та силової частини.\n\n"
+            "Програма аналізує введені вимірювання, але не підключається "
+            "до ESC і не замінює мультиметр або лабораторний блок живлення.\n\n"
+            "Перед вимірюванням опору від'єднуйте акумулятор.",
+            15, TEXT, 270
+        ))
+        self.root_box.add_widget(self.button(
+            "← ГОЛОВНЕ МЕНЮ", self.show_home, 44, GREY
+        ))
+
+
+if __name__ == "__main__":
+    FPVMaster().run()
+
